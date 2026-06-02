@@ -32,14 +32,16 @@ def _find_row_segments(mask: np.ndarray) -> list[tuple[int, int]]:
     left_slice = mask[:, : max(1, int(width * 0.4))]
     row_sums = left_slice.sum(axis=1)
 
-    # Treat rows with ≤1 filled pixel as gaps (handles 1-px noise)
+    # A row is a gap if it has fewer than 1% of the slice width in filled pixels.
+    # Fixed small counts (1-2px) are sprite-border noise, not real content.
+    gap_threshold = max(2, left_slice.shape[1] // 100)
     segs: list[tuple[int, int]] = []
     in_seg = False
     for i, v in enumerate(row_sums):
-        if v > 1 and not in_seg:
+        if v > gap_threshold and not in_seg:
             in_seg = True
             start = i
-        elif v <= 1 and in_seg:
+        elif v <= gap_threshold and in_seg:
             in_seg = False
             segs.append((start, i - 1))
     if in_seg:

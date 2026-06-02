@@ -15,7 +15,8 @@ from PyQt6.QtGui import QPixmap, QFont
 
 import sprite_extract
 
-DEFAULT_SHEET = os.path.join(os.path.dirname(__file__), "animation_sprite.png")
+DEFAULT_SHEET  = os.path.join(os.path.dirname(__file__), "animation_sprite.png")
+SNOOZE_MINUTES = 5
 
 DIALOG_BG   = "#f8f8d0"
 DIALOG_DARK = "#383828"
@@ -36,9 +37,6 @@ class SpriteLabel(QLabel):
         self._idx = 0
         self._timer.setInterval(1000 // fps)
         if self.frames:
-            # Fix height to the shared row height so the sprite can move
-            # vertically within the label as frames change (jump arcs etc.).
-            # Width floats so narrower/wider frames don't force clipping.
             max_w = max(p.width() for p in self.frames)
             self.setFixedHeight(self.frames[0].height())
             self.setMinimumWidth(max_w)
@@ -98,9 +96,10 @@ class BattleMenu(QFrame):
             QPushButton:hover {{ background:#d0d098; }}
             QPushButton:pressed {{ background:#b8b880; }}
         """
-        self.fight = QPushButton("FIGHT")
-        self.run   = QPushButton("RUN")
-        for b in (self.fight, self.run):
+        self.fight  = QPushButton("FIGHT")
+        self.run    = QPushButton("RUN")
+        self.snooze = QPushButton("SNOOZE")
+        for b in (self.fight, self.run, self.snooze):
             b.setStyleSheet(btn_style)
             lay.addWidget(b)
 
@@ -119,7 +118,10 @@ class ReminderWindow(QWidget):
         self._line2 = line2
         self._fight_duration = fight_duration
         self._state = "idle"
+        self._snooze_used = False
+
         self._drag_pos: QPoint | None = None
+        self._drag_start: QPoint | None = None
 
         self._anim_sets = sprite_extract.load_anim_sets(sheet)
         self._forced_anim: str | None = None
@@ -127,10 +129,17 @@ class ReminderWindow(QWidget):
         self._build_ui()
         self._pick_random_anim()
 
+        # Auto-dismiss: quit if ignored for 3 minutes. Paused during snooze.
         self._auto_dismiss = QTimer(self)
         self._auto_dismiss.setSingleShot(True)
         self._auto_dismiss.setInterval(3 * 60 * 1000)
         self._auto_dismiss.timeout.connect(QApplication.quit)
+
+        # Snooze wakeup: re-surface after SNOOZE_MINUTES.
+        self._snooze_timer = QTimer(self)
+        self._snooze_timer.setSingleShot(True)
+        self._snooze_timer.setInterval(SNOOZE_MINUTES * 60 * 1000)
+        self._snooze_timer.timeout.connect(self._unsnooze)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -152,6 +161,7 @@ class ReminderWindow(QWidget):
         self.menu = BattleMenu()
         self.menu.fight.clicked.connect(self._on_fight)
         self.menu.run.clicked.connect(self._on_run)
+        self.menu.snooze.clicked.connect(self._on_snooze)
         root.addWidget(self.menu)
 
         self._fight_tick = QTimer(self)
@@ -177,17 +187,33 @@ class ReminderWindow(QWidget):
         y = geo.y() + (geo.height() - self.height()) // 2
         self.move(x, y)
 
-    # ── drag ──────────────────────────────────────────────────────────────
+    def _move_to_bottom_right(self):
+        self.adjustSize()
+        geo = QApplication.primaryScreen().availableGeometry()
+        x = geo.right()  - self.width()  - 20
+        y = geo.bottom() - self.height() - 20
+        self.move(x, y)
+
+    # ── drag + click detection ─────────────────────────────────────────────
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
-            self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            self._drag_pos   = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            self._drag_start = event.globalPosition().toPoint()
 
     def mouseMoveEvent(self, event):
         if self._drag_pos is not None and event.buttons() & Qt.MouseButton.LeftButton:
             self.move(event.globalPosition().toPoint() - self._drag_pos)
 
     def mouseReleaseEvent(self, event):
-        self._drag_pos = None
+        if event.button() == Qt.MouseButton.LeftButton:
+            if (
+                self._state == "snoozed"
+                and self._drag_start is not None
+                and (event.globalPosition().toPoint() - self._drag_start).manhattanLength() < 6
+            ):
+                self._unsnooze()
+        self._drag_pos   = None
+        self._drag_start = None
 
     # ── FIGHT ─────────────────────────────────────────────────────────────
     def _on_fight(self):
@@ -241,6 +267,41 @@ class ReminderWindow(QWidget):
             self.dialog.move(self._dialog_home)
         self._state = "idle"
         self.dialog.set_text(self._line1, self._line2)
+
+    # ── SNOOZE ────────────────────────────────────────────────────────────
+    def _on_snooze(self):
+        if self._state != "idle" or self._snooze_used:
+            return
+        self._snooze_used = True
+        self._state = "snoozed"
+
+        # Stop the 3-min dismiss so it doesn't fire while we're snoozed.
+        self._auto_dismiss.stop()
+
+        self.dialog.hide()
+        self.menu.hide()
+        self.adjustSize()
+        self._move_to_bottom_right()
+
+        self._snooze_timer.start()
+
+    def _unsnooze(self):
+        self._snooze_timer.stop()
+        self._state = "idle"
+
+        self.dialog.set_text(self._line1, self._line2)
+        self.dialog.show()
+        # Snooze button stays hidden — one snooze only.
+        self.menu.fight.show()
+        self.menu.run.show()
+        self.menu.snooze.hide()
+        self.menu.show()
+
+        self.adjustSize()
+        self._center_on_screen()
+
+        # Fresh 3-minute dismiss window from when they see it again.
+        self._auto_dismiss.start()
 
 
 def parse_args():
