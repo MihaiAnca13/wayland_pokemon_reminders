@@ -1,0 +1,23 @@
+# Reminder schedule
+# interval_minutes must be a multiple of 15 (15, 30, 45, 60, 90, 120, ...)
+# fight_duration: seconds of exercise before dismissal
+# messages: list of strings shown in dialog (first two used as line1/line2)
+# sprite_sheet: path to sprite sheet PNG (relative to this file, or absolute)
+#   omit to use the default (animation_sprite.png)
+
+reminders:
+  - name: stand_up
+    interval_minutes: 30
+    fight_duration: 10
+    sprite_sheet: animation_sprite.png
+    messages:
+      - "A wild REMINDER appeared!"
+      - "MACHOP wants you to SWITCH!"
+
+  - name: pelvic_floor
+    interval_minutes: 60
+    fight_duration: 5
+    sprite_sheet: animation_sprite_eevee.png
+    messages:
+      - "A wild REMINDER appeared!"
+      - "EEVEE wants you to MOVE!"
